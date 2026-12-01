@@ -31,6 +31,12 @@ Thiết kế chi tiết và lập luận: [`docs/design.html`](docs/design.html)
 
 Ánh xạ trạm → máy/IP/cổng nằm trong [`deploy.toml`](deploy.toml). Cổng 5432 của máy A để nguyên (máy có sẵn PostgreSQL).
 
+**Đổi máy / đổi IP:**
+- Sửa `ip` và `ssh_user` trong `[machines.X]` của `deploy.toml`. Sửa luôn `ip` của các `[sites.*]` và `[ref]` cho khớp.
+- Sau đó chạy lại `make all`, hoặc `make link`. Load, link, check, bench, giao diện và dashboard đều đọc IP từ file này.
+- Nếu đổi **cổng** thì sửa thêm `ports` trong `docker-compose.yml` và danh sách cổng trong `scripts/delay.sh`.
+- `scripts/deploy.sh` (chạy từ laptop) dùng alias SSH `cs-a/cs-b/cs-c`. Trên laptop mới phải khai báo các alias này trong `~/.ssh/config`.
+
 Cấu trúc thư mục:
 
 ```
