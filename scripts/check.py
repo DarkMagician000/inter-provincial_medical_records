@@ -3,11 +3,10 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import re
 import sys
-import tomllib
+from deployment import read_config
 from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import ExitStack
@@ -376,24 +375,8 @@ def main() -> int:
     from psycopg.types.json import set_json_loads
 
     try:
-        with (ROOT / "deploy.toml").open("rb") as source:
-            config = tomllib.load(source)
-        if config["dbname"] != "hospital" or set(config["sites"]) != set(SITES):
-            raise ValueError("Expected hospital database and exactly four agreed sites")
-        if config["sites"]["tayninh"].get("central") is not True:
-            raise ValueError("Expected tayninh as central site")
+        config = read_config()
         endpoints = {**config["sites"], "ref": config["ref"]}
-        seen = set()
-        for name, site in endpoints.items():
-            if name != "ref" and (type(site["site_no"]) is not int or site["site_no"] != SITES.index(name) + 1):
-                raise ValueError(f"Invalid site_no for {name}")
-            address = ipaddress.ip_address(site["ip"])
-            port = site["port"]
-            if type(port) is not int or not 1 <= port <= 65535:
-                raise ValueError(f"Invalid port for {name}: {port!r}")
-            if (address, port) in seen:
-                raise ValueError(f"Duplicate database endpoint for {name}")
-            seen.add((address, port))
         with ExitStack() as stack:
             connections = {}
             for name, site in endpoints.items():

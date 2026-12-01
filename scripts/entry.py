@@ -10,11 +10,10 @@ from functools import partial
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
 import random
 import secrets
 import time
-import tomllib
+from deployment import read_config
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
@@ -729,14 +728,13 @@ def main() -> None:
     if args.selftest:
         selftest()
         return
-    with (Path(__file__).resolve().parents[1] / "deploy.toml").open("rb") as stream:
-        EntryHandler.config = tomllib.load(stream)
+    EntryHandler.config = read_config()
     if set(EntryHandler.config["sites"]) != set(PROVINCES):
         raise ValueError("deploy.toml phải khai báo đúng bốn trạm.")
     EntryHandler.token = secrets.token_urlsafe(32)
     with ThreadingHTTPServer(("0.0.0.0", 8080), EntryHandler) as server:
-        print("CS5104 entry: http://192.168.80.201:8080 (0.0.0.0:8080)", flush=True)
-        print("Lab VPN only; no authentication. Python 3.12 + psycopg 3.3.6.", flush=True)
+        print(f"CS5104 entry: http://{EntryHandler.config['sites']['tayninh']['ip']}:8080 (0.0.0.0:8080)", flush=True)
+        print("Lab LAN only; no authentication.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

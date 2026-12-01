@@ -25,11 +25,12 @@ if [[ $1 == on ]]; then
     trap 'tc_at qdisc del dev eth0 root >&2 || true' EXIT
     tc_at qdisc add dev eth0 root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
     tc_at qdisc add dev eth0 parent 1:3 handle 30: netem delay "${2:-30}ms"
-    # Remote published ports from deploy.toml: hcm, cantho, dongnai; keep in sync.
-    for port in 5434 5435 5436; do
+    endpoints=$("${PY:-python3}" "$(dirname "$0")/deployment.py")
+    while read -r site host port site_no; do
+        case "$site" in tayninh|ref) continue;; esac
         tc_at filter add dev eth0 protocol ip parent 1: prio 1 u32 \
             match ip protocol 6 0xff match ip dport "$port" 0xffff flowid 1:3
-    done
+    done <<< "$endpoints"
 fi
 
 tc_at qdisc show dev eth0

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import argparse
 import copy
-import ipaddress
 import json
 import threading
 import time
-import tomllib
+from deployment import read_config
 from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,31 +47,14 @@ def timestamp() -> str:
 
 def load_config(filename: Path) -> dict:
     """Validate deploy.toml and return database and direct-site settings."""
-    with filename.open("rb") as source:
-        config = tomllib.load(source)
-    if not isinstance(config.get("dbname"), str) or not config["dbname"].strip():
-        raise ValueError("deploy.toml: dbname phải là chuỗi không rỗng")
-    if not isinstance(config.get("machines"), dict):
-        raise ValueError("deploy.toml: thiếu bảng machines")
-    sites = config.get("sites")
-    if not isinstance(sites, dict) or set(sites) != set(LABELS) - {"ref"}:
-        raise ValueError("deploy.toml: cần đủ bốn trạm tayninh, hcm, cantho, dongnai")
+    config = read_config(filename)
     result = {}
     for name, label in LABELS.items():
-        site = config.get("ref") if name == "ref" else sites[name]
-        if not isinstance(site, dict):
-            raise ValueError(f"deploy.toml: thiếu cấu hình {name}")
-        machine, address, port = site.get("machine"), site.get("ip"), site.get("port")
-        if not isinstance(machine, str) or machine not in config["machines"]:
-            raise ValueError(f"deploy.toml: máy không hợp lệ tại {name}")
-        if not isinstance(address, str):
-            raise ValueError(f"deploy.toml: IP không hợp lệ tại {name}")
-        ipaddress.ip_address(address)
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError(f"deploy.toml: cổng không hợp lệ tại {name}")
+        site = config["ref"] if name == "ref" else config["sites"][name]
+        machine, address, port = site["machine"], site["ip"], site["port"]
         result[name] = {
             "name": name, "label": label, "machine": machine,
-            "hostname": config["machines"][machine]["ssh"], "ip": address, "port": port,
+            "ip": address, "port": port,
             "central": site.get("central", False), "reference": name == "ref",
         }
     return {"dbname": config["dbname"], "sites": result}
@@ -323,7 +305,7 @@ function render(state) {
         const tileChange = changed(`tile:${site.name}`, JSON.stringify([site.status, site.counts, site.new]));
         const rows = state.tables.map(table => `<tr><th scope="row">${escapeHTML(table)}</th>${cell(`${site.name}:${table}`, site.counts[table], site.status === 'up' ? '' : 'muted')}${cell(`${site.name}:${table}:new`, ['hospital','drug'].includes(table) ? null : site.new[table])}</tr>`).join('');
         return `<article class="tile ${tone}${tileChange}"><h2>${escapeHTML(site.label)}</h2>
-            <p class="meta">Máy ${escapeHTML(site.machine)} (${escapeHTML(site.hostname)}) · ${escapeHTML(site.ip)}:${site.port}<br>${site.reference ? 'Cơ sở dữ liệu đối chứng' : site.central ? 'Trạm trung tâm' : 'Trạm phân mảnh'}</p>
+            <p class="meta">Máy ${escapeHTML(site.machine)} · ${escapeHTML(site.ip)}:${site.port}<br>${site.reference ? 'Cơ sở dữ liệu đối chứng' : site.central ? 'Trạm trung tâm' : 'Trạm phân mảnh'}</p>
             <p class="status ${tone}">${status}</p>
             <p class="meta">Lần kiểm tra: ${date(site.last_poll)}<br>Đọc thành công: ${date(site.last_success)}<br>Truy vấn: ${format(site.latency_ms)} ms</p>
             ${site.error ? `<p class="error">${escapeHTML(site.error)}</p>` : ''}
@@ -459,7 +441,7 @@ def selftest() -> None:
     assert NEW_ROWS["prescription"] == "prescription_id > 200000"
     assert all(NEW_ROWS[table] == "visit_id > 80000" for table in TABLES[5:])
     deployed = load_config(Path(__file__).resolve().parents[1] / "deploy.toml")
-    assert all(isinstance(site["hostname"], str) for site in deployed["sites"].values())
+    assert all(site["machine"] in {"A", "B", "C"} for site in deployed["sites"].values())
     print("Selftest: PASS (events, comparisons, freshness, retention; no database)")
 
 

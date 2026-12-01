@@ -8,7 +8,7 @@ import csv
 import re
 import subprocess
 import sys
-import tomllib
+from deployment import read_config
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -317,8 +317,7 @@ def main() -> int:
     except ImportError as error:
         parser.exit(1, f"psycopg unavailable; use ~/cs5104-venv/bin/python: {error}\n")
     try:
-        with (ROOT / "deploy.toml").open("rb") as source:
-            config = tomllib.load(source)
+        config = read_config()
         queries = {name: (ROOT / "sql/queries" / f"{name}.sql").read_text(encoding="utf-8") for name in selected}
         benchmark(config, queries, args.runs, delays)
     except (OSError, KeyError, ValueError, RuntimeError, psycopg.Error, subprocess.CalledProcessError) as error:
