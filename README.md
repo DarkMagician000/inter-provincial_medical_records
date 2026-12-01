@@ -29,13 +29,19 @@ Thiết kế chi tiết và lập luận: [`docs/design.html`](docs/design.html)
 | B | 192.168.80.202 | `hcm` (5434) |
 | C | 192.168.80.203 | `cantho` (5435) |
 
-Ánh xạ trạm → máy/IP/cổng nằm trong [`deploy.toml`](deploy.toml). Cổng 5432 của máy A để nguyên (máy có sẵn PostgreSQL).
+Ánh xạ trạm → máy/cổng nằm trong [`deploy.toml`](deploy.toml). Cổng 5432 để trống, vì nhiều máy đã cài sẵn PostgreSQL ở cổng này.
+
+Cách chạy nhiều máy theo **Phụ lục B Tập 2 / `cs5104_labs/lan`**:
+- Mỗi máy tự chạy `make up MACHINE=X`.
+- Máy A nối tới các trạm bằng IP qua cổng PostgreSQL.
+- **Không dùng SSH.**
 
 **Đổi máy / đổi IP:**
-- Sửa `ip` và `ssh_user` trong `[machines.X]` của `deploy.toml`. Sửa luôn `ip` của các `[sites.*]` và `[ref]` cho khớp.
-- Sau đó chạy lại `make all`, hoặc `make link`. Load, link, check, bench, giao diện và dashboard đều đọc IP từ file này.
-- Nếu đổi **cổng** thì sửa thêm `ports` trong `docker-compose.yml` và danh sách cổng trong `scripts/delay.sh`.
-- `scripts/deploy.sh` (chạy từ laptop) dùng alias SSH `cs-a/cs-b/cs-c`. Trên laptop mới phải khai báo các alias này trong `~/.ssh/config`.
+- Chạy `make ip` trên từng máy để xem IP.
+- Sửa **3 dòng** `ip` trong `[machines.A/B/C]` của `deploy.toml`. Nội dung file phải giống nhau trên cả 3 máy.
+- Mọi script đều tra IP qua `machine`.
+- Đổi IP xong thì chạy lại `make all` trên máy A.
+- Nếu đổi **cổng** thì sửa `port` trong `deploy.toml` và `ports` trong `docker-compose.yml`.
 
 Cấu trúc thư mục:
 
@@ -48,7 +54,8 @@ sql/schema_central.sql   lược đồ tập trung (đúng sơ đồ đề, dùn
 sql/site_constraints.sql CHECK mảnh, CHECK dải khoá, CHECK jsonb, sequence
 sql/site_views.sql       view gộp sẵn ở mỗi trạm (Q2, Q5)
 scripts/link.sh          postgres_fdw + view all_* ở trạm trung tâm
-scripts/cluster.sh       make all / site-down / site-up (điều khiển B, C qua SSH)
+scripts/deployment.py    đọc deploy.toml → IP/cổng từng trạm; make wait
+scripts/psql.sh          chạy psql trong container final_tayninh (máy không cần cài psql)
 sql/queries/             Q1–Q5 bản phân tán (chạy ở tayninh)
 sql/queries_ref/         Q1–Q5 bản tập trung (chạy ở ref)
 scripts/load.sh          nạp ref từ CSV, rồi chia mảnh nạp vào 4 trạm
@@ -57,42 +64,75 @@ scripts/bench.py         make bench → results/
 scripts/delay.sh         bật/tắt trễ 30 ms (tc netem trong container tayninh)
 scripts/entry.py         giao diện nhập liệu (:8080)
 scripts/dashboard.py     dashboard (:8090)
-scripts/deploy.sh        đẩy mã từ laptop lên 3 máy (tar | ssh)
 results/                 results.csv, EXPLAIN Q1–Q5, số liệu N1/N4/N5
 ```
 
 ## 3. Yêu cầu
 
-- Mỗi máy: Linux, Docker + Docker Compose v2, `make`, `bash`. Người dùng phải thuộc nhóm `docker`.
-- Máy A cần thêm: `python3` ≥ 3.11 (bộ sinh dữ liệu), `psql` (client) và `psycopg` 3:
-  ```bash
-  python3 -m venv ~/cs5104-venv && ~/cs5104-venv/bin/pip install "psycopg[binary]>=3.1"
-  ```
-  Makefile tự dùng `~/cs5104-venv/bin/python` nếu có.
-- `make all`, `site-down` và `site-up` cần máy A SSH được sang B và C bằng khoá, không hỏi mật khẩu. User và IP lấy từ `deploy.toml` (`[machines.X] ssh_user, ip`). Thiết lập một lần trên máy A:
-  ```bash
-  ssh-copy-id labsoe@192.168.80.202 && ssh-copy-id labsit06@192.168.80.203
-  ```
-- Các cổng 5433–5437, 8080, 8090 phải mở trong LAN.
+Môi trường giống phần *Mở đầu* của Tập 2.
 
-> **Bảo mật:** các container dùng `POSTGRES_HOST_AUTH_METHOD=trust` (khuôn của `cs5104_labs/lan`). Chỉ chạy trong mạng lab, không mở các cổng này ra Internet.
+**Mỗi máy:**
+- Docker + Compose v2, `make`, `git`:
+  - macOS: Docker Desktop hoặc OrbStack.
+  - Windows: WSL2 Ubuntu + Docker Desktop (bật *WSL integration*). Mọi lệnh chạy trong cửa sổ Ubuntu.
+  - Linux: user thuộc nhóm `docker`.
+- Máy B, C **chỉ cần những thứ trên**, không cần Python.
+
+**Máy A cần thêm Python ≥ 3.11.** Chạy `make setup` một lần để tạo `.venv` có `psycopg`. Không cần cài `psql`, vì script chạy `psql` bên trong container.
+
+**Mạng** (Phụ lục B, B.1):
+- Cả 3 máy vào cùng một mạng.
+- Wi-Fi trường thường chặn các máy nói chuyện với nhau. Dùng **điểm phát Wi-Fi của điện thoại** hoặc router riêng. Đây cũng là phương án dự phòng mạng mà đề yêu cầu.
+- Tắt VPN.
+- Kiểm tra bằng `ping <IP>`.
+
+**Tường lửa:**
+- macOS: chọn *Allow* khi Docker/OrbStack xin nhận kết nối.
+- Windows: Windows Defender Firewall → Allow an app → cho phép *Docker Desktop Backend* ở mạng **Private**. Đặt mạng Wi-Fi đang dùng là Private.
+- Cổng cần mở:
+
+  | Máy | Cổng |
+  |---|---|
+  | B | 5434 |
+  | C | 5435 |
+  | A | 5433, 5436, 5437, 8080, 8090 |
+
+> **Bảo mật:** các container dùng `POSTGRES_HOST_AUTH_METHOD=trust` (khuôn của `cs5104_labs/lan`). Chỉ chạy trong mạng riêng của nhóm, không chạy trên Wi-Fi công cộng.
 
 ## 4. Dựng lại hệ
 
-### Cách 1 — một lệnh (máy A)
+### Cách 1 — dùng `make all`
+
+Trên **cả 3 máy**: clone repo và sửa 3 dòng `ip` trong `deploy.toml`.
 
 ```bash
-git clone https://github.com/DarkMagician000/inter-provincial_medical_records.git ~/cs5104_final
-cd ~/cs5104_final
+git clone <repo> cs5104_final && cd cs5104_final
+```
+
+Trên máy B chạy `make up MACHINE=B`, trên máy C chạy `make up MACHINE=C`.
+
+Trên máy A:
+
+```bash
+make setup   # lần đầu
 make all
 ```
 
 `make all` làm lần lượt:
-1. Đẩy mã sang B, C.
-2. Chạy `make up` trên A, B, C.
+1. Bật các trạm của máy A.
+2. `make wait`: chờ tối đa 120 s cho tới khi mọi trạm trả lời qua IP. Trạm nào chưa trả lời thì in ra kèm gợi ý.
 3. Chạy `data → load → link → check → bench`.
 
-Đo thực tế: khoảng 52 s, `make check` ra 124 PASS. **Lệnh này nạp lại dữ liệu gốc, nên các dòng nhập tay sẽ mất.**
+Đo thực tế:
+
+| Môi trường | Thời gian | `make check` |
+|---|---|---|
+| 3 máy lab | ~52 s | 124 PASS |
+| 1 Mac giả lập 3 máy | 37 s | 124 PASS |
+
+**Lệnh này nạp lại dữ liệu gốc, nên các dòng nhập tay sẽ mất.**
+
+**Lần đầu build image cần Internet** để tải `postgres:18` và `iproute2`. Nên chạy `make up` ở nhà trước buổi bảo vệ. Image và dữ liệu nằm trong máy, chỉ mất khi chạy `make down`.
 
 ### Cách 2 — từng bước
 
@@ -101,6 +141,7 @@ make all
 # trên máy C:  make up MACHINE=C
 # trên máy A:
 make up MACHINE=A   # tayninh, dongnai, ref
+make wait           # chờ B, C trả lời qua IP
 make data           # chạy bộ sinh: data/lab/*.csv (bỏ qua nếu đã có)
 make load           # nạp ref + chia mảnh vào 4 trạm + CHECK/sequence (~15 s)
 make link           # postgres_fdw + view all_* ở tayninh
@@ -110,17 +151,14 @@ make entry          # giao diện nhập liệu  http://192.168.80.201:8080
 make dash           # dashboard            http://192.168.80.201:8090
 ```
 
-Từ laptop Windows (Git Bash) có thể đẩy mã lên cả 3 máy và bật trạm:
-
-```bash
-bash scripts/deploy.sh --up
-```
-
 ### Các lệnh make
 
 | Lệnh | Chạy ở | Việc |
 |---|---|---|
 | `up MACHINE=A\|B\|C` | máy tương ứng | build image, bật các trạm của máy |
+| `ip` | mọi máy | in IP LAN của máy để điền `deploy.toml` |
+| `setup` | A | tạo `.venv` (Python ≥ 3.11) + `psycopg` |
+| `wait` | A | chờ mọi trạm sẵn sàng qua IP (tối đa 120 s) |
 | `data` | A | sinh CSV bằng bộ sinh của giảng viên (không sửa) |
 | `load` | A | nạp CSDL đối chứng, chia mảnh, nạp 4 trạm, thêm CHECK + sequence |
 | `link` | A | tạo foreign server, schema `hcm/cantho/dongnai`, view `all_*` |
@@ -129,8 +167,8 @@ bash scripts/deploy.sh --up
 | `delay-on` / `delay-off` | A | thêm/bỏ 30 ms cho gói từ trung tâm tới trạm xa (`tc netem`) |
 | `entry` | A | giao diện nhập liệu, cổng 8080 |
 | `dash` | A | dashboard, cổng 8090 |
-| `site-down SITE=hcm` / `site-up SITE=hcm` | A | tắt/bật container một trạm (qua SSH nếu ở máy khác) — dùng cho D8 |
-| `all` | A | dựng toàn bộ từ máy sạch |
+| `site-down SITE=hcm` / `site-up SITE=hcm` | máy chứa trạm (hcm: máy B) | tắt/bật container của trạm, dùng cho D8 |
+| `all` | A | dựng toàn bộ sau khi B, C đã chạy `make up` |
 | `down MACHINE=A\|B\|C` | máy tương ứng | xoá container **và volume dữ liệu** |
 
 ## 5. Kịch bản demo D1–D8
@@ -139,12 +177,12 @@ bash scripts/deploy.sh --up
 |---|---|---|
 | D1 | `make all`, mở dashboard | 4 ô xanh; số dòng mỗi mảnh đúng `results/n1_fragments.csv` |
 | D2 | `make check` | toàn PASS: đầy đủ, tái tạo, rời nhau, PK, FK, jsonb ↔ quan hệ |
-| D3 | `psql -h 192.168.80.201 -p 5433 -U postgres hospital -f sql/queries/q1.sql` (tương tự q2) | khớp ref; `EXPLAIN` Q1 không có Foreign Scan |
+| D3 | `docker exec -i final_tayninh psql -U postgres hospital < sql/queries/q1.sql` (tương tự q2) | khớp ref; `EXPLAIN` Q1 không có Foreign Scan |
 | D4 | Q3 | 1436 lượt; chạm cả 4 trạm vì bệnh nhân tỉnh khác khám ở bệnh viện Tây Ninh nằm ở trạm của tỉnh họ |
 | D5 | Q4 (jsonb) và Q5 (`visit_cardio`) | cùng 7516 bệnh nhân |
 | D6 | `make delay-on`, chạy lại Q1–Q3, `make delay-off` | Q1 gần như không đổi; Q2, Q3 tăng |
 | D7 | Giao diện: 1 dòng vào trạm hcm (máy B), 1 dòng liên vùng, nút "thêm ngẫu nhiên 100 dòng" | dashboard đổi ≤ 2 s; Q3 thấy dòng mới; `make check` vẫn PASS |
-| D8 | `make site-down SITE=hcm` … `make site-up SITE=hcm` | ô hcm đỏ rồi xanh; nhập vào hcm báo lỗi, không ghi trạm khác; Q1 vẫn chạy, Q2 lỗi rồi chạy lại |
+| D8 | Trên máy B: `make site-down SITE=hcm` … `make site-up SITE=hcm` | ô hcm đỏ rồi xanh; nhập vào hcm báo lỗi, không ghi trạm khác; Q1 vẫn chạy, Q2 lỗi rồi chạy lại |
 
 Đưa dữ liệu về trạng thái gốc sau demo: `make load && make link`.
 
